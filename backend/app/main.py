@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.core.database import client, db
+from app.routes.scan_routes import router as scan_router
 
 
 @asynccontextmanager
@@ -28,6 +29,10 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+
+
+# Register scan routes
+app.include_router(scan_router)
 
 
 @app.get("/")

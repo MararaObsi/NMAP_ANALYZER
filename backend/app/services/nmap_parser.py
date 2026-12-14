@@ -7,6 +7,11 @@ def parse_nmap_xml(xml_content: str):
     Parse an Nmap XML report and extract hosts, ports, and services.
     """
 
+    if not isinstance(xml_content, str):
+        raise ValueError("XML content must be a string.")
+
+    xml_content = xml_content.lstrip()
+
     try:
         root = ET.fromstring(xml_content)
     except ET.ParseError:
@@ -17,7 +22,6 @@ def parse_nmap_xml(xml_content: str):
 
     results = []
 
-    # Find all hosts in the report
     for host in root.findall("host"):
 
         # Extract IP address
@@ -28,11 +32,10 @@ def parse_nmap_xml(xml_content: str):
                 address = addr.get("addr")
                 break
 
-        # Skip hosts without an IP address
         if not address:
             continue
 
-        # Extract hostname, if available
+        # Extract hostname
         hostname_element = host.find("hostnames/hostname")
         hostname = (
             hostname_element.get("name")
@@ -50,17 +53,14 @@ def parse_nmap_xml(xml_content: str):
 
         ports = []
 
-        # Find all scanned ports
         ports_element = host.find("ports")
 
         if ports_element is not None:
             for port in ports_element.findall("port"):
 
-                # Port information
                 port_number = port.get("portid")
                 protocol = port.get("protocol")
 
-                # Port state
                 state_element = port.find("state")
                 state = (
                     state_element.get("state")
@@ -68,7 +68,6 @@ def parse_nmap_xml(xml_content: str):
                     else "unknown"
                 )
 
-                # Service information
                 service_element = port.find("service")
 
                 if service_element is not None:
