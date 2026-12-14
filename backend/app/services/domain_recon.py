@@ -1,9 +1,7 @@
 """Allowlisted DNS lookups and passive certificate-transparency discovery."""
 import ipaddress
 import json
-import os
 import socket
-from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -28,27 +26,6 @@ def normalize_domain(value: str) -> str:
     raise ValueError("DNS tools require a hostname, not an IP address.")
 
 
-def _allowed_domains():
-    domains = set()
-    for item in os.getenv("NMAP_ALLOWED_DOMAINS", "").split(","):
-        item = item.strip()
-        if item:
-            try:
-                domains.add(normalize_domain(item))
-            except ValueError:
-                continue
-    return domains
-
-
-def validate_allowed_hostname(value: str, exact_root: bool = False) -> str:
-    hostname = normalize_domain(value)
-    roots = _allowed_domains()
-    allowed = hostname in roots if exact_root else any(hostname == root or hostname.endswith("." + root) for root in roots)
-    if not allowed:
-        raise PermissionError("This domain is not in the authorized NMAP_ALLOWED_DOMAINS list.")
-    return hostname
-
-
 def resolve_hostname(value: str) -> dict:
     # DNS lookup is passive and may be used for any valid hostname. Subdomain
     # discovery and live scans keep their separate explicit allowlists.
@@ -64,7 +41,7 @@ def resolve_hostname(value: str) -> dict:
 
 
 def find_subdomains(value: str) -> dict:
-    domain = validate_allowed_hostname(value, exact_root=True)
+    domain = normalize_domain(value)
     query = urlencode({"q": f"%.{domain}", "output": "json"})
     request = Request(f"https://crt.sh/?{query}", headers={"User-Agent": "NMAP-ANALYZER/1.0 (passive authorized domain inventory)"})
     try:
@@ -75,7 +52,7 @@ def find_subdomains(value: str) -> dict:
         records = json.loads(body)
         if not isinstance(records, list):
             raise RuntimeError("Certificate search returned an unexpected response.")
-    except (URLError, TimeoutError, ValueError) as error:
+    except Exception as error:
         raise RuntimeError("Passive subdomain source is unavailable. Try again later.") from error
 
     names = set()

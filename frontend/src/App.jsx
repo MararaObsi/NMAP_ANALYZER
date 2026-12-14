@@ -28,6 +28,7 @@ function App() {
   const [message, setMessage] = useState('')
   const [search, setSearch] = useState('')
   const [target, setTarget] = useState('')
+  const [targetAuthorized, setTargetAuthorized] = useState(false)
   const [scanning, setScanning] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
   const [explaining, setExplaining] = useState(false)
@@ -48,6 +49,7 @@ function App() {
   const [subdomainResult, setSubdomainResult] = useState(null)
   const [subdomainError, setSubdomainError] = useState('')
   const [findingSubdomains, setFindingSubdomains] = useState(false)
+  const [subdomainAuthorized, setSubdomainAuthorized] = useState(false)
 
   const authHeaders = () => token ? { Authorization: `Bearer ${token}` } : {}
 
@@ -136,7 +138,7 @@ function App() {
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ domain: hostname }),
       })
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.detail || 'DNS lookup failed.')
       setDnsResult(data)
       setDnsHostname(data.hostname)
@@ -158,12 +160,13 @@ function App() {
       const response = await fetch('/api/recon/subdomains', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ domain }),
+        body: JSON.stringify({ domain, authorized: subdomainAuthorized }),
       })
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.detail || 'Subdomain discovery failed.')
       setSubdomainResult(data)
       setSubdomainDomain(data.domain)
+      setSubdomainAuthorized(false)
     } catch (err) {
       setSubdomainError(err.message || 'Could not retrieve subdomains.')
     } finally {
@@ -188,7 +191,7 @@ function App() {
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ domain: hostname }),
       })
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.detail || 'DNS lookup failed.')
       setDnsResult(data)
       setDnsHostname(data.hostname)
@@ -261,6 +264,11 @@ function App() {
       return
     }
 
+    if (!targetAuthorized) {
+      setError('Confirm that you own or are authorized to assess this target.')
+      return
+    }
+
     try {
       setScanning(true)
       setError('')
@@ -273,7 +281,7 @@ function App() {
           'Content-Type': 'application/json',
           ...authHeaders(),
         },
-        body: JSON.stringify({ target: trimmedTarget }),
+        body: JSON.stringify({ target: trimmedTarget, authorized: targetAuthorized }),
       })
 
       const data = await response.json()
@@ -284,6 +292,7 @@ function App() {
 
       setMessage('Live Nmap scan completed and saved successfully!')
       setTarget('')
+      setTargetAuthorized(false)
 
       await loadScans()
 
@@ -570,15 +579,16 @@ function App() {
           <section id="dns-lookup" className="scroll-mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
             <div className="mb-5 flex items-center gap-3"><Globe className="text-blue-400" /><div><h3 className="text-lg font-bold">DNS Lookup</h3><p className="text-sm text-slate-400">Resolve an authorized hostname to its IPv4 and IPv6 addresses.</p></div></div>
             <form onSubmit={resolveDomain} className="flex flex-wrap gap-3"><input value={dnsHostname} onChange={(event) => setDnsHostname(event.target.value)} placeholder="host.example.com" autoComplete="off" className="min-w-64 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm outline-none focus:border-blue-500" /><button disabled={resolvingDns || !dnsHostname.trim()} className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold disabled:opacity-50">{resolvingDns && <LoaderCircle size={16} className="animate-spin" />}{resolvingDns ? 'Resolving...' : 'Resolve DNS'}</button></form>
-            <p className="mt-2 text-xs text-slate-500">DNS lookup accepts any valid hostname and does not scan the host. Live scans remain limited to authorized private or local IPs listed in NMAP_ALLOWED_TARGETS.</p>
+            <p className="mt-2 text-xs text-slate-500">DNS lookup accepts any valid hostname and does not scan the host. Live scans are restricted to private or local IP addresses.</p>
             {dnsError && <p role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{dnsError}</p>}
             {dnsResult && <div aria-live="polite" className="mt-4 rounded-lg border border-slate-800 bg-slate-950 p-4"><p className="text-sm font-semibold">{dnsResult.hostname}</p><p className="mt-1 text-xs text-slate-400">{dnsResult.message}</p>{dnsResult.addresses.length > 0 && <ul className="mt-3 space-y-2">{dnsResult.addresses.map((address) => <li key={address} className="flex items-center justify-between gap-3 rounded-md bg-slate-900 px-3 py-2 font-mono text-sm"><span>{address}</span><span className="text-xs text-slate-500">{address.includes(':') ? 'IPv6' : 'IPv4'}</span></li>)}</ul>}</div>}
           </section>
 
           <section id="subdomain-discovery" className="scroll-mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
             <div className="mb-5 flex items-center gap-3"><ListTree className="text-purple-400" /><div><h3 className="text-lg font-bold">Subdomain Discovery</h3><p className="text-sm text-slate-400">Find hostnames visible in public Certificate Transparency records.</p></div></div>
-            <form onSubmit={discoverSubdomains} className="flex flex-wrap gap-3"><input value={subdomainDomain} onChange={(event) => setSubdomainDomain(event.target.value)} placeholder="example.com" autoComplete="off" className="min-w-64 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm outline-none focus:border-blue-500" /><button disabled={findingSubdomains || !subdomainDomain.trim()} className="flex items-center gap-2 rounded-lg bg-purple-700 px-4 py-3 text-sm font-semibold disabled:opacity-50">{findingSubdomains && <LoaderCircle size={16} className="animate-spin" />}{findingSubdomains ? 'Searching records...' : 'Find Subdomains'}</button></form>
-            <p className="mt-2 text-xs text-slate-500">Only use domains you own or are authorized to assess. Add the exact root to NMAP_ALLOWED_DOMAINS. Results are historical candidates, not a complete list.</p>
+            <form onSubmit={discoverSubdomains} className="flex flex-wrap gap-3"><input value={subdomainDomain} onChange={(event) => setSubdomainDomain(event.target.value)} placeholder="example.com" autoComplete="off" className="min-w-64 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm outline-none focus:border-blue-500" /><button disabled={findingSubdomains || !subdomainDomain.trim() || !subdomainAuthorized} className="flex items-center gap-2 rounded-lg bg-purple-700 px-4 py-3 text-sm font-semibold disabled:opacity-50">{findingSubdomains && <LoaderCircle size={16} className="animate-spin" />}{findingSubdomains ? 'Searching records...' : 'Find Subdomains'}</button></form>
+            <label className="mt-3 flex items-start gap-2 text-sm text-slate-300"><input type="checkbox" checked={subdomainAuthorized} onChange={(event) => setSubdomainAuthorized(event.target.checked)} disabled={findingSubdomains} className="mt-1" /><span>I own this domain or have permission to assess it.</span></label>
+            <p className="mt-2 text-xs text-slate-500">No domain list in .env is needed. Results are historical certificate candidates, not a complete list.</p>
             {subdomainError && <p role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{subdomainError}</p>}
             {subdomainResult && <div aria-live="polite" className="mt-4 rounded-lg border border-slate-800 bg-slate-950 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold">{subdomainResult.count} names found for {subdomainResult.domain}</p><span className="text-xs text-slate-500">Source: {subdomainResult.source}</span></div><p className="mt-2 text-xs text-amber-300">{subdomainResult.notice}</p>{subdomainResult.subdomains.length > 0 ? <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto">{subdomainResult.subdomains.map((hostname) => <li key={hostname} className="flex items-center justify-between gap-3 rounded-md bg-slate-900 px-3 py-2"><span className="break-all font-mono text-sm">{hostname}</span><button type="button" onClick={() => resolveDiscoveredName(hostname)} className="shrink-0 rounded border border-slate-700 px-2 py-1 text-xs text-blue-300 hover:bg-slate-800">Resolve</button></li>)}</ul> : <p className="mt-3 text-sm text-slate-400">No certificate names were returned for this domain.</p>}</div>}
           </section>
@@ -626,13 +636,14 @@ function App() {
                 />
 
                 <p className="mt-2 text-xs leading-5 text-slate-500">
-                  Only scan systems you own or have permission to test. The target must also be listed in the backend NMAP_ALLOWED_TARGETS setting.
+                  Only private or local IP addresses can be scanned. Enter any such IP; no target list in .env is needed.
                 </p>
+                <label className="mt-3 flex items-start gap-2 text-sm text-slate-300"><input type="checkbox" checked={targetAuthorized} onChange={(event) => setTargetAuthorized(event.target.checked)} disabled={scanning} className="mt-1" /><span>I own this system or have permission to scan it.</span></label>
               </div>
 
               <button
                 type="submit"
-                disabled={scanning || uploading || !target.trim()}
+                disabled={scanning || uploading || !target.trim() || !targetAuthorized}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-green-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
               >
                 {scanning ? (

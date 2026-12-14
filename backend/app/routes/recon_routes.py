@@ -9,6 +9,7 @@ router = APIRouter(prefix="/api/recon", tags=["Domain Reconnaissance"])
 
 class DomainRequest(BaseModel):
     domain: str = Field(min_length=3, max_length=253)
+    authorized: bool = False
 
 
 @router.post("/resolve")
@@ -27,6 +28,8 @@ def dns_resolve(payload: DomainRequest, request: Request):
 @router.post("/subdomains")
 def discover_subdomains(payload: DomainRequest, request: Request):
     get_user_id(request)
+    if not payload.authorized:
+        raise HTTPException(status_code=403, detail="Confirm that you own or are authorized to assess this domain.")
     try:
         return find_subdomains(payload.domain)
     except PermissionError as error:

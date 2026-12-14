@@ -45,9 +45,9 @@ NMAP_PATH=C:\\Program Files (x86)\\Nmap\\nmap.exe
 FRONTEND_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 ```
 
-Use the exact private IPs that you are authorized to assess in `NMAP_ALLOWED_TARGETS`. The scanner independently requires a private or loopback IP and uses fixed Nmap arguments, no shell, and a timeout. Uploaded report provenance cannot be independently established; upload only reports you are authorized to analyze.
+Live scans accept private or loopback IP addresses without maintaining an IP allowlist. The scanner uses fixed Nmap arguments, no shell, and a timeout, and requires the signed-in user to confirm authorization for each scan. Public IP addresses remain blocked. Uploaded report provenance cannot be independently established; upload only reports you are authorized to analyze.
 
-DNS lookup accepts any valid hostname and returns addresses using the backend system resolver; it does not scan the host. Passive subdomain discovery requires `NMAP_ALLOWED_DOMAINS` to contain comma-separated domain roots that you own or have permission to assess. Restart the backend after changing `.env`. Subdomain discovery searches public Certificate Transparency records through crt.sh; those historical records are neither exhaustive nor guaranteed to resolve, and the app does not scan discovered names automatically. Live scanning still requires an exact private or local IP in `NMAP_ALLOWED_TARGETS`; adding a public IP there does not make it scannable.
+DNS lookup accepts any valid hostname and returns addresses using the backend system resolver; it does not scan the host. Subdomain discovery accepts any valid root domain after the user confirms they own it or are authorized to assess it. It searches public Certificate Transparency records through crt.sh; those historical records are neither exhaustive nor guaranteed to resolve, and the app does not scan discovered names automatically. Live scanning remains restricted to private or local IP addresses.
 
 ## Features
 

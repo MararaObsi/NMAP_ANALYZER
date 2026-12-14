@@ -27,17 +27,6 @@ def validate_target(target: str):
     if ip.is_multicast or ip.is_unspecified or ip.is_reserved:
         raise ValueError("This IP address cannot be scanned.")
 
-    allowed_targets = {
-        item.strip()
-        for item in os.getenv("NMAP_ALLOWED_TARGETS", "").split(",")
-        if item.strip()
-    }
-
-    if str(ip) not in allowed_targets:
-        raise ValueError(
-            "This target is not in the authorized scan allowlist."
-        )
-
     return str(ip)
 
 

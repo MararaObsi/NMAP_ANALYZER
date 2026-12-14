@@ -29,6 +29,7 @@ MAX_FILE_SIZE = 10 * 1024 * 1024
 
 class LiveScanRequest(BaseModel):
     target: str
+    authorized: bool = False
 
 
 class ScanQuestion(BaseModel):
@@ -102,6 +103,9 @@ def start_live_scan(
 ):
     """Run an authorized live Nmap scan and save its results."""
     owner_id = get_user_id(request)
+
+    if not payload.authorized:
+        raise HTTPException(status_code=403, detail="Confirm that you own or are authorized to assess this target.")
 
     try:
         xml_output = run_nmap_scan(payload.target)
