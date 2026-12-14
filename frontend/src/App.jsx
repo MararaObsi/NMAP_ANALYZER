@@ -37,6 +37,7 @@ function App() {
   const [password, setPassword] = useState('')
   const [scanQuestion, setScanQuestion] = useState('')
   const [scanAnswer, setScanAnswer] = useState('')
+  const [activeSection, setActiveSection] = useState('dashboard')
 
   const authHeaders = () => token ? { Authorization: `Bearer ${token}` } : {}
 
@@ -55,20 +56,26 @@ function App() {
 
 
   // Load scan history
-  async function loadScans() {
+  async function loadScans({ notify = false } = {}) {
     try {
       setLoading(true)
       setError('')
 
       const response = await fetch('/api/scans/', { headers: authHeaders() })
 
+      const data = await response.json().catch(() => ({}))
       if (!response.ok) {
-        throw new Error('Could not load scan history.')
+        if (response.status === 401) {
+          localStorage.removeItem('nmap-token')
+          setToken('')
+          setScans([])
+          throw new Error('Your session expired. Sign in again to refresh scan history.')
+        }
+        throw new Error(data.detail || 'Could not load scan history.')
       }
 
-      const data = await response.json()
-
       setScans(data.scans || [])
+      if (notify) setMessage(`Scan history refreshed. ${data.scans?.length || 0} scans found.`)
 
     } catch (err) {
       setError(err.message)
@@ -83,6 +90,28 @@ function App() {
   useEffect(() => {
     if (token) loadScans()
   }, [token])
+
+  useEffect(() => {
+    if (activeSection === 'network-analysis' && selectedScan) {
+      document.getElementById('scan-details')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [activeSection, selectedScan])
+
+  function scrollToSection(section) {
+    setActiveSection(section)
+    document.getElementById(section)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  async function navigateToNetworkAnalysis() {
+    setActiveSection('network-analysis')
+    if (selectedScan) return
+    if (scans.length) {
+      await openScan(scans[0]._id)
+      return
+    }
+    setMessage('No scan results yet. Start an authorized scan or upload an Nmap XML report.')
+    document.getElementById('live-scan')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
 
   // Upload an Nmap XML report
@@ -189,6 +218,7 @@ function App() {
   async function openScan(scanId) {
     try {
       setError('')
+      setActiveSection('network-analysis')
 
       const response = await fetch(`/api/scans/${scanId}`, { headers: authHeaders() })
 
@@ -320,20 +350,17 @@ function App() {
           Workspace
         </p>
 
-        <div className="flex items-center gap-3 rounded-xl bg-blue-600/15 px-4 py-3 text-blue-400">
-          <Activity size={19} />
-          <span className="font-medium">Dashboard</span>
-        </div>
-
-        <div className="mt-4 flex items-center gap-3 px-4 py-3 text-slate-400">
-          <FileSearch size={19} />
-          <span>Scan History</span>
-        </div>
-
-        <div className="mt-4 flex items-center gap-3 px-4 py-3 text-slate-400">
-          <Network size={19} />
-          <span>Network Analysis</span>
-        </div>
+        <nav aria-label="Workspace" className="space-y-2">
+          <button onClick={() => scrollToSection('dashboard')} aria-current={activeSection === 'dashboard' ? 'page' : undefined} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left ${activeSection === 'dashboard' ? 'bg-blue-600/15 text-blue-400' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
+            <Activity size={19} /><span className="font-medium">Dashboard</span>
+          </button>
+          <button onClick={() => scrollToSection('scan-history')} aria-current={activeSection === 'scan-history' ? 'page' : undefined} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left ${activeSection === 'scan-history' ? 'bg-blue-600/15 text-blue-400' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
+            <FileSearch size={19} /><span>Scan History</span>
+          </button>
+          <button onClick={navigateToNetworkAnalysis} aria-current={activeSection === 'network-analysis' ? 'page' : undefined} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left ${activeSection === 'network-analysis' ? 'bg-blue-600/15 text-blue-400' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
+            <Network size={19} /><span>Network Analysis</span>
+          </button>
+        </nav>
 
         <div className="absolute bottom-6 left-6 right-6 rounded-xl border border-slate-700 p-4">
           <div className="flex items-center gap-2 text-green-400">
@@ -352,7 +379,7 @@ function App() {
 
 
       {/* Main Content */}
-      <main className="lg:ml-64">
+      <main id="dashboard" className="scroll-mt-4 lg:ml-64">
 
         {/* Header */}
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 bg-slate-900/70 px-6 py-5 lg:px-10">
@@ -369,17 +396,24 @@ function App() {
 
           <div className="flex items-center gap-3">
           <button
-            onClick={loadScans}
+            type="button"
+            onClick={() => loadScans({ notify: true })}
             disabled={loading}
             className="flex items-center gap-2 rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800 disabled:opacity-50"
           >
-            <RefreshCw size={16} />
-            Refresh
+            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+            {loading ? 'Refreshing...' : 'Refresh'}
           </button>
           <button onClick={() => { localStorage.removeItem('nmap-token'); setToken(''); setScans([]); setSelectedScan(null) }} className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300">Sign out</button>
           </div>
 
         </header>
+
+        <nav aria-label="Workspace" className="flex gap-2 overflow-x-auto border-b border-slate-800 bg-slate-900 px-4 py-2 lg:hidden">
+          <button onClick={() => scrollToSection('dashboard')} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-slate-800">Dashboard</button>
+          <button onClick={() => scrollToSection('scan-history')} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-slate-800">Scan History</button>
+          <button onClick={navigateToNetworkAnalysis} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-slate-800">Network Analysis</button>
+        </nav>
 
 
         <div className="space-y-8 p-6 lg:p-10">
@@ -449,11 +483,11 @@ function App() {
 
           </section>
 
-          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5"><h3 className="font-semibold">Finding Severity Across Scans</h3><div className="mt-4 space-y-3">{['Critical', 'High', 'Medium', 'Low', 'Informational'].map((severity) => <div key={severity} className="grid grid-cols-[110px_1fr_40px] items-center gap-3 text-xs text-slate-300"><span>{severity}</span><div className="h-2 overflow-hidden rounded bg-slate-800"><div className="h-full rounded bg-blue-500" style={{ width: `${((severityCounts[severity] || 0) / severityMax) * 100}%` }} /></div><span className="text-right">{severityCounts[severity] || 0}</span></div>)}</div></section>
+          <section id="network-analysis" className="scroll-mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-5"><h3 className="font-semibold">Finding Severity Across Scans</h3><div className="mt-4 space-y-3">{['Critical', 'High', 'Medium', 'Low', 'Informational'].map((severity) => <div key={severity} className="grid grid-cols-[110px_1fr_40px] items-center gap-3 text-xs text-slate-300"><span>{severity}</span><div className="h-2 overflow-hidden rounded bg-slate-800"><div className="h-full rounded bg-blue-500" style={{ width: `${((severityCounts[severity] || 0) / severityMax) * 100}%` }} /></div><span className="text-right">{severityCounts[severity] || 0}</span></div>)}</div></section>
 
 
           {/* Live Scan Section */}
-          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 lg:p-8">
+          <section id="live-scan" className="scroll-mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6 lg:p-8">
 
             <div className="mb-6 flex items-start gap-4">
               <div className="rounded-xl bg-green-600/15 p-3 text-green-400">
@@ -535,7 +569,7 @@ function App() {
 
 
           {/* Upload Section */}
-          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 lg:p-8">
+          <section id="upload-report" className="scroll-mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6 lg:p-8">
 
             <div className="mb-6">
               <h3 className="text-lg font-bold">
@@ -584,7 +618,7 @@ function App() {
 
 
           {/* Scan History */}
-          <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
+          <section id="scan-history" className="scroll-mt-6 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
 
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 p-6">
 
@@ -735,7 +769,7 @@ function App() {
           {/* Scan Details */}
           {selectedScan && (
 
-            <section className="rounded-2xl border border-slate-800 bg-slate-900">
+            <section id="scan-details" className="scroll-mt-6 rounded-2xl border border-slate-800 bg-slate-900">
 
               <div className="flex items-center justify-between border-b border-slate-800 p-6">
 
