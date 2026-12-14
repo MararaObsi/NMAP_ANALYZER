@@ -9,11 +9,21 @@ def save_scan(db, parsed_result: dict, filename: str):
     Save parsed Nmap scan results into MongoDB.
     """
 
+    hosts = parsed_result.get("hosts", [])
+
+    total_open_ports = sum(
+        1
+        for host in hosts
+        for port in host.get("ports", [])
+        if port.get("state") == "open"
+    )
+
     scan_document = {
         "filename": filename,
         "scan_type": parsed_result.get("scan_type", "nmap"),
         "total_hosts": parsed_result.get("total_hosts", 0),
-        "hosts": parsed_result.get("hosts", []),
+        "total_open_ports": total_open_ports,
+        "hosts": hosts,
         "created_at": datetime.now(timezone.utc)
     }
 
