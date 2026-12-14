@@ -11,6 +11,8 @@ import {
   ChevronRight,
   X,
   Network,
+  Globe,
+  ListTree,
   CheckCircle,
   AlertCircle,
   LoaderCircle,
@@ -38,6 +40,14 @@ function App() {
   const [scanQuestion, setScanQuestion] = useState('')
   const [scanAnswer, setScanAnswer] = useState('')
   const [activeSection, setActiveSection] = useState('dashboard')
+  const [dnsHostname, setDnsHostname] = useState('')
+  const [dnsResult, setDnsResult] = useState(null)
+  const [dnsError, setDnsError] = useState('')
+  const [resolvingDns, setResolvingDns] = useState(false)
+  const [subdomainDomain, setSubdomainDomain] = useState('')
+  const [subdomainResult, setSubdomainResult] = useState(null)
+  const [subdomainError, setSubdomainError] = useState('')
+  const [findingSubdomains, setFindingSubdomains] = useState(false)
 
   const authHeaders = () => token ? { Authorization: `Bearer ${token}` } : {}
 
@@ -111,6 +121,82 @@ function App() {
     }
     setMessage('No scan results yet. Start an authorized scan or upload an Nmap XML report.')
     document.getElementById('live-scan')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  async function resolveDomain(event) {
+    event?.preventDefault()
+    const hostname = dnsHostname.trim()
+    if (!hostname) return
+    setResolvingDns(true)
+    setDnsError('')
+    setDnsResult(null)
+    try {
+      const response = await fetch('/api/recon/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ domain: hostname }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'DNS lookup failed.')
+      setDnsResult(data)
+      setDnsHostname(data.hostname)
+    } catch (err) {
+      setDnsError(err.message || 'Could not resolve this hostname.')
+    } finally {
+      setResolvingDns(false)
+    }
+  }
+
+  async function discoverSubdomains(event) {
+    event.preventDefault()
+    const domain = subdomainDomain.trim()
+    if (!domain) return
+    setFindingSubdomains(true)
+    setSubdomainError('')
+    setSubdomainResult(null)
+    try {
+      const response = await fetch('/api/recon/subdomains', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ domain }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'Subdomain discovery failed.')
+      setSubdomainResult(data)
+      setSubdomainDomain(data.domain)
+    } catch (err) {
+      setSubdomainError(err.message || 'Could not retrieve subdomains.')
+    } finally {
+      setFindingSubdomains(false)
+    }
+  }
+
+  async function resolveDiscoveredName(hostname) {
+    setDnsHostname(hostname)
+    setDnsResult(null)
+    setDnsError('')
+    setActiveSection('dns-lookup')
+    await resolveDomainName(hostname)
+    document.getElementById('dns-lookup')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  async function resolveDomainName(hostname) {
+    setResolvingDns(true)
+    try {
+      const response = await fetch('/api/recon/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ domain: hostname }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'DNS lookup failed.')
+      setDnsResult(data)
+      setDnsHostname(data.hostname)
+    } catch (err) {
+      setDnsError(err.message || 'Could not resolve this hostname.')
+    } finally {
+      setResolvingDns(false)
+    }
   }
 
 
@@ -360,20 +446,14 @@ function App() {
           <button onClick={navigateToNetworkAnalysis} aria-current={activeSection === 'network-analysis' ? 'page' : undefined} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left ${activeSection === 'network-analysis' ? 'bg-blue-600/15 text-blue-400' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
             <Network size={19} /><span>Network Analysis</span>
           </button>
+          <p className="mb-2 mt-7 px-4 text-xs font-semibold uppercase tracking-widest text-slate-500">Domain Tools</p>
+          <button onClick={() => scrollToSection('dns-lookup')} aria-current={activeSection === 'dns-lookup' ? 'page' : undefined} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left ${activeSection === 'dns-lookup' ? 'bg-blue-600/15 text-blue-400' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
+            <Globe size={19} /><span>DNS Lookup</span>
+          </button>
+          <button onClick={() => scrollToSection('subdomain-discovery')} aria-current={activeSection === 'subdomain-discovery' ? 'page' : undefined} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left ${activeSection === 'subdomain-discovery' ? 'bg-blue-600/15 text-blue-400' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
+            <ListTree size={19} /><span>Subdomain Discovery</span>
+          </button>
         </nav>
-
-        <div className="absolute bottom-6 left-6 right-6 rounded-xl border border-slate-700 p-4">
-          <div className="flex items-center gap-2 text-green-400">
-            <CheckCircle size={16} />
-            <span className="text-sm font-medium">
-              Local Development
-            </span>
-          </div>
-
-          <p className="mt-2 text-xs text-slate-400">
-            NMAP ANALYZER is running locally.
-          </p>
-        </div>
 
       </aside>
 
@@ -413,6 +493,8 @@ function App() {
           <button onClick={() => scrollToSection('dashboard')} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-slate-800">Dashboard</button>
           <button onClick={() => scrollToSection('scan-history')} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-slate-800">Scan History</button>
           <button onClick={navigateToNetworkAnalysis} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-slate-800">Network Analysis</button>
+          <button onClick={() => scrollToSection('dns-lookup')} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-slate-800">DNS Lookup</button>
+          <button onClick={() => scrollToSection('subdomain-discovery')} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-slate-800">Subdomains</button>
         </nav>
 
 
@@ -484,6 +566,22 @@ function App() {
           </section>
 
           <section id="network-analysis" className="scroll-mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-5"><h3 className="font-semibold">Finding Severity Across Scans</h3><div className="mt-4 space-y-3">{['Critical', 'High', 'Medium', 'Low', 'Informational'].map((severity) => <div key={severity} className="grid grid-cols-[110px_1fr_40px] items-center gap-3 text-xs text-slate-300"><span>{severity}</span><div className="h-2 overflow-hidden rounded bg-slate-800"><div className="h-full rounded bg-blue-500" style={{ width: `${((severityCounts[severity] || 0) / severityMax) * 100}%` }} /></div><span className="text-right">{severityCounts[severity] || 0}</span></div>)}</div></section>
+
+          <section id="dns-lookup" className="scroll-mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+            <div className="mb-5 flex items-center gap-3"><Globe className="text-blue-400" /><div><h3 className="text-lg font-bold">DNS Lookup</h3><p className="text-sm text-slate-400">Resolve an authorized hostname to its IPv4 and IPv6 addresses.</p></div></div>
+            <form onSubmit={resolveDomain} className="flex flex-wrap gap-3"><input value={dnsHostname} onChange={(event) => setDnsHostname(event.target.value)} placeholder="host.example.com" autoComplete="off" className="min-w-64 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm outline-none focus:border-blue-500" /><button disabled={resolvingDns || !dnsHostname.trim()} className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold disabled:opacity-50">{resolvingDns && <LoaderCircle size={16} className="animate-spin" />}{resolvingDns ? 'Resolving...' : 'Resolve DNS'}</button></form>
+            <p className="mt-2 text-xs text-slate-500">DNS lookup accepts any valid hostname and does not scan the host. Live scans remain limited to authorized private or local IPs listed in NMAP_ALLOWED_TARGETS.</p>
+            {dnsError && <p role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{dnsError}</p>}
+            {dnsResult && <div aria-live="polite" className="mt-4 rounded-lg border border-slate-800 bg-slate-950 p-4"><p className="text-sm font-semibold">{dnsResult.hostname}</p><p className="mt-1 text-xs text-slate-400">{dnsResult.message}</p>{dnsResult.addresses.length > 0 && <ul className="mt-3 space-y-2">{dnsResult.addresses.map((address) => <li key={address} className="flex items-center justify-between gap-3 rounded-md bg-slate-900 px-3 py-2 font-mono text-sm"><span>{address}</span><span className="text-xs text-slate-500">{address.includes(':') ? 'IPv6' : 'IPv4'}</span></li>)}</ul>}</div>}
+          </section>
+
+          <section id="subdomain-discovery" className="scroll-mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+            <div className="mb-5 flex items-center gap-3"><ListTree className="text-purple-400" /><div><h3 className="text-lg font-bold">Subdomain Discovery</h3><p className="text-sm text-slate-400">Find hostnames visible in public Certificate Transparency records.</p></div></div>
+            <form onSubmit={discoverSubdomains} className="flex flex-wrap gap-3"><input value={subdomainDomain} onChange={(event) => setSubdomainDomain(event.target.value)} placeholder="example.com" autoComplete="off" className="min-w-64 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 text-sm outline-none focus:border-blue-500" /><button disabled={findingSubdomains || !subdomainDomain.trim()} className="flex items-center gap-2 rounded-lg bg-purple-700 px-4 py-3 text-sm font-semibold disabled:opacity-50">{findingSubdomains && <LoaderCircle size={16} className="animate-spin" />}{findingSubdomains ? 'Searching records...' : 'Find Subdomains'}</button></form>
+            <p className="mt-2 text-xs text-slate-500">Only use domains you own or are authorized to assess. Add the exact root to NMAP_ALLOWED_DOMAINS. Results are historical candidates, not a complete list.</p>
+            {subdomainError && <p role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{subdomainError}</p>}
+            {subdomainResult && <div aria-live="polite" className="mt-4 rounded-lg border border-slate-800 bg-slate-950 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold">{subdomainResult.count} names found for {subdomainResult.domain}</p><span className="text-xs text-slate-500">Source: {subdomainResult.source}</span></div><p className="mt-2 text-xs text-amber-300">{subdomainResult.notice}</p>{subdomainResult.subdomains.length > 0 ? <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto">{subdomainResult.subdomains.map((hostname) => <li key={hostname} className="flex items-center justify-between gap-3 rounded-md bg-slate-900 px-3 py-2"><span className="break-all font-mono text-sm">{hostname}</span><button type="button" onClick={() => resolveDiscoveredName(hostname)} className="shrink-0 rounded border border-slate-700 px-2 py-1 text-xs text-blue-300 hover:bg-slate-800">Resolve</button></li>)}</ul> : <p className="mt-3 text-sm text-slate-400">No certificate names were returned for this domain.</p>}</div>}
+          </section>
 
 
           {/* Live Scan Section */}
