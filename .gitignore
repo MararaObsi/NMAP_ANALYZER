@@ -1,0 +1,18 @@
+
+# Python
+backend/venv/
+__pycache__/
+*.pyc
+
+# Environment secrets
+backend/.env
+
+# React
+frontend/node_modules/
+frontend/dist/
+
+# IDE
+.vscode/
+
+# Generated files
+*.pdf
