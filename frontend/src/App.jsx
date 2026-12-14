@@ -27,6 +27,31 @@ function App() {
   const [search, setSearch] = useState('')
   const [target, setTarget] = useState('')
   const [scanning, setScanning] = useState(false)
+  const [analyzing, setAnalyzing] = useState(false)
+  const [explaining, setExplaining] = useState(false)
+  const [compareSelection, setCompareSelection] = useState([])
+  const [comparison, setComparison] = useState(null)
+  const [token, setToken] = useState(() => localStorage.getItem('nmap-token') || '')
+  const [authMode, setAuthMode] = useState('login')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [scanQuestion, setScanQuestion] = useState('')
+  const [scanAnswer, setScanAnswer] = useState('')
+
+  const authHeaders = () => token ? { Authorization: `Bearer ${token}` } : {}
+
+  async function submitAuth(event) {
+    event.preventDefault()
+    try {
+      setError('')
+      const response = await fetch(`/api/auth/${authMode}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'Authentication failed.')
+      localStorage.setItem('nmap-token', data.access_token)
+      setToken(data.access_token)
+      setPassword('')
+    } catch (err) { setError(err.message) }
+  }
 
 
   // Load scan history
@@ -35,7 +60,7 @@ function App() {
       setLoading(true)
       setError('')
 
-      const response = await fetch('/api/scans/')
+      const response = await fetch('/api/scans/', { headers: authHeaders() })
 
       if (!response.ok) {
         throw new Error('Could not load scan history.')
@@ -56,8 +81,8 @@ function App() {
 
   // Load scans when the application starts
   useEffect(() => {
-    loadScans()
-  }, [])
+    if (token) loadScans()
+  }, [token])
 
 
   // Upload an Nmap XML report
@@ -82,6 +107,7 @@ function App() {
 
       const response = await fetch('/api/scans/upload', {
         method: 'POST',
+        headers: authHeaders(),
         body: formData,
       })
 
@@ -130,6 +156,7 @@ function App() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...authHeaders(),
         },
         body: JSON.stringify({ target: trimmedTarget }),
       })
@@ -163,7 +190,7 @@ function App() {
     try {
       setError('')
 
-      const response = await fetch(`/api/scans/${scanId}`)
+      const response = await fetch(`/api/scans/${scanId}`, { headers: authHeaders() })
 
       if (!response.ok) {
         throw new Error('Could not retrieve scan details.')
@@ -178,11 +205,57 @@ function App() {
     }
   }
 
+  async function analyzeSelectedScan() {
+    if (!selectedScan?._id) return
+    try {
+      setAnalyzing(true); setError('')
+      const response = await fetch(`/api/scans/${selectedScan._id}/analyze`, { method: 'POST', headers: authHeaders() })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'Analysis failed.')
+      setSelectedScan(data.scan)
+      setMessage('Security analysis completed.')
+      await loadScans()
+    } catch (err) { setError(err.message) } finally { setAnalyzing(false) }
+  }
+
+  async function explainSelectedScan() {
+    if (!selectedScan?._id) return
+    try {
+      setExplaining(true); setError('')
+      const response = await fetch(`/api/scans/${selectedScan._id}/explain`, { method: 'POST', headers: authHeaders() })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'AI explanation failed.')
+      setSelectedScan((current) => ({ ...current, ai_explanation: { ...data.explanation, summary: data.explanation.summary || data.explanation.answer } }))
+    } catch (err) { setError(err.message) } finally { setExplaining(false) }
+  }
+
+  async function askAboutScan(event) {
+    event.preventDefault()
+    if (!selectedScan?._id || !scanQuestion.trim()) return
+    try {
+      setExplaining(true); setError(''); setScanAnswer('')
+      const response = await fetch(`/api/scans/${selectedScan._id}/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ question: scanQuestion }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'Could not answer your question.')
+      setScanAnswer(data.answer.answer || data.answer.summary || 'No answer was returned.')
+    } catch (err) { setError(err.message) } finally { setExplaining(false) }
+  }
+
+  async function compareSelectedScans() {
+    if (compareSelection.length !== 2) return
+    try {
+      const response = await fetch(`/api/scans/compare/${compareSelection[0]}/${compareSelection[1]}`, { headers: authHeaders() })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'Comparison failed.')
+      setComparison(data)
+    } catch (err) { setError(err.message) }
+  }
+
 
   // Search scans
   const filteredScans = scans.filter((scan) =>
     scan.filename?.toLowerCase().includes(search.toLowerCase())
-  )
+  ).sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))
 
 
   // Calculate dashboard statistics
@@ -195,6 +268,12 @@ function App() {
     (total, scan) => total + (scan.total_open_ports || 0),
     0
   )
+  const totalFindings = scans.reduce((total, scan) => total + (scan.findings?.length || 0), 0)
+  const severityCounts = scans.reduce((counts, scan) => {
+    for (const [severity, count] of Object.entries(scan.analysis?.severity_counts || {})) counts[severity] = (counts[severity] || 0) + count
+    return counts
+  }, {})
+  const severityMax = Math.max(1, ...Object.values(severityCounts))
 
 
   // Format dates
@@ -203,6 +282,17 @@ function App() {
 
     return new Date(date).toLocaleString()
   }
+
+  async function downloadPdf() {
+    try {
+      const response = await fetch(`/api/scans/${selectedScan._id}/report.pdf`, { headers: authHeaders() })
+      if (!response.ok) throw new Error('Could not generate report.')
+      const url = URL.createObjectURL(await response.blob())
+      const anchor = document.createElement('a'); anchor.href = url; anchor.download = `nmap-report-${selectedScan._id}.pdf`; anchor.click(); URL.revokeObjectURL(url)
+    } catch (err) { setError(err.message) }
+  }
+
+  if (!token) return <div className="flex min-h-screen items-center justify-center bg-slate-950 p-5 text-white"><form onSubmit={submitAuth} className="w-full max-w-md space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-8"><div><h1 className="text-2xl font-bold">NMAP ANALYZER</h1><p className="mt-2 text-sm text-slate-400">Sign in to your private security workspace.</p></div>{error && <p className="rounded-lg bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}<label className="block text-sm">Email<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 p-3" /></label><label className="block text-sm">Password<input type="password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 p-3" /></label><button className="w-full rounded-lg bg-blue-600 p-3 font-semibold">{authMode === 'login' ? 'Sign in' : 'Create account'}</button><button type="button" onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')} className="w-full text-sm text-blue-300">{authMode === 'login' ? 'Create an account' : 'I already have an account'}</button></form></div>
 
 
   return (
@@ -277,6 +367,7 @@ function App() {
             </p>
           </div>
 
+          <div className="flex items-center gap-3">
           <button
             onClick={loadScans}
             disabled={loading}
@@ -285,6 +376,8 @@ function App() {
             <RefreshCw size={16} />
             Refresh
           </button>
+          <button onClick={() => { localStorage.removeItem('nmap-token'); setToken(''); setScans([]); setSelectedScan(null) }} className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300">Sign out</button>
+          </div>
 
         </header>
 
@@ -349,13 +442,14 @@ function App() {
             />
 
             <StatCard
-              title="Database"
-              value="Connected"
+              title="Security Findings"
+              value={totalFindings}
               icon={<Shield />}
-              green
             />
 
           </section>
+
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5"><h3 className="font-semibold">Finding Severity Across Scans</h3><div className="mt-4 space-y-3">{['Critical', 'High', 'Medium', 'Low', 'Informational'].map((severity) => <div key={severity} className="grid grid-cols-[110px_1fr_40px] items-center gap-3 text-xs text-slate-300"><span>{severity}</span><div className="h-2 overflow-hidden rounded bg-slate-800"><div className="h-full rounded bg-blue-500" style={{ width: `${((severityCounts[severity] || 0) / severityMax) * 100}%` }} /></div><span className="text-right">{severityCounts[severity] || 0}</span></div>)}</div></section>
 
 
           {/* Live Scan Section */}
@@ -520,6 +614,8 @@ function App() {
 
               </div>
 
+              <button onClick={compareSelectedScans} disabled={compareSelection.length !== 2} className="rounded-lg border border-slate-700 px-4 py-2 text-sm disabled:opacity-40">Compare selected ({compareSelection.length}/2)</button>
+
             </div>
 
 
@@ -558,6 +654,7 @@ function App() {
                   <thead className="bg-slate-950/70 text-xs uppercase text-slate-500">
                     <tr>
                       <th className="px-6 py-4">Report</th>
+                      <th className="px-3 py-4">Compare</th>
                       <th className="px-6 py-4">Hosts</th>
                       <th className="px-6 py-4">Scan Type</th>
                       <th className="px-6 py-4">Date</th>
@@ -585,6 +682,7 @@ function App() {
 
                           </div>
                         </td>
+                        <td className="px-3 py-5"><input aria-label={`Select ${scan.filename} for comparison`} type="checkbox" checked={compareSelection.includes(scan._id)} onChange={(event) => setCompareSelection((items) => event.target.checked ? (items.length < 2 ? [...items, scan._id] : items) : items.filter((id) => id !== scan._id))} /></td>
 
                         <td className="px-6 py-5 text-slate-300">
                           {scan.total_hosts}
@@ -625,6 +723,13 @@ function App() {
             )}
 
           </section>
+
+          {comparison && <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
+            <div className="flex justify-between"><h3 className="text-lg font-bold">Scan Comparison</h3><button onClick={() => setComparison(null)} aria-label="Close comparison"><X size={18} /></button></div>
+            <p className="mt-3 text-sm text-slate-300">Added services: {comparison.added_services.length} | Removed services: {comparison.removed_services.length} | Added findings: {comparison.added_findings.length} | Removed findings: {comparison.removed_findings.length}</p>
+            <div className="mt-3 grid gap-4 md:grid-cols-2"><div><h4 className="font-semibold text-green-400">Added services</h4>{comparison.added_services.map((x, i) => <p key={i} className="text-sm text-slate-400">{x.host} ? {x.port}/{x.protocol} ? {x.service}</p>)}</div><div><h4 className="font-semibold text-amber-400">Removed services</h4>{comparison.removed_services.map((x, i) => <p key={i} className="text-sm text-slate-400">{x.host} ? {x.port}/{x.protocol} ? {x.service}</p>)}</div></div>
+            <div className="mt-4 grid gap-4 md:grid-cols-2"><div><h4 className="font-semibold text-green-400">New findings</h4>{comparison.added_findings.map((x, i) => <p key={i} className="text-sm text-slate-400">{x.severity} | {x.title} | {x.host}:{x.port}</p>)}</div><div><h4 className="font-semibold text-amber-400">Removed findings</h4>{comparison.removed_findings.map((x, i) => <p key={i} className="text-sm text-slate-400">{x.severity} | {x.title} | {x.host}:{x.port}</p>)}</div></div>
+          </section>}
 
 
           {/* Scan Details */}
@@ -674,6 +779,18 @@ function App() {
                   />
 
                 </div>
+
+                <div className="flex flex-wrap gap-3">
+                  <button onClick={analyzeSelectedScan} disabled={analyzing} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">{analyzing ? 'Analyzing…' : selectedScan.analysis ? 'Refresh Analysis' : 'Analyze Security'}</button>
+                  <button onClick={explainSelectedScan} disabled={explaining || !selectedScan.analysis} className="rounded-lg border border-slate-700 px-4 py-2 text-sm disabled:opacity-50">{explaining ? 'Generating…' : 'AI Explanation'}</button>
+                  <button onClick={downloadPdf} className="rounded-lg border border-slate-700 px-4 py-2 text-sm">Download PDF</button>
+                </div>
+
+                {selectedScan.analysis && <div className="rounded-xl border border-slate-800 p-5"><h4 className="text-lg font-bold">Security Findings</h4><p className="mt-2 text-sm text-slate-400">{selectedScan.analysis.summary}</p><div className="mt-4 grid gap-3 sm:grid-cols-3">{Object.entries(selectedScan.analysis.severity_counts || {}).map(([severity, count]) => <div key={severity} className="rounded-lg bg-slate-950 p-3 text-sm">{severity}: <strong>{count}</strong></div>)}</div><div className="mt-4 space-y-3">{(selectedScan.findings || []).map((finding, i) => <article key={`${finding.title}-${i}`} className="rounded-lg bg-slate-950 p-4"><div className="flex flex-wrap justify-between gap-2"><h5 className="font-semibold">{finding.title}</h5><span className="text-xs text-blue-300">{finding.severity} · {finding.confidence} confidence</span></div><p className="mt-2 text-sm text-slate-300">{finding.description}</p><p className="mt-2 text-xs text-slate-500">Evidence: {finding.evidence?.host}:{finding.evidence?.port}/{finding.evidence?.protocol} · {finding.verification_status}</p><p className="mt-2 text-sm text-green-300">Recommendation: {finding.recommendation}</p>{finding.cves?.map((cve) => <div key={cve.id} className="mt-2 text-xs text-amber-300"><p><a href={cve.url} target="_blank" rel="noreferrer">Possible {cve.id}</a> ? CVSS {cve.cvss ?? 'N/A'} {cve.severity || ''} ? unverified keyword match</p><p className="mt-1 text-slate-400">{cve.description}</p></div>)}</article>)}</div></div>}
+
+                {selectedScan.ai_explanation && <div className="rounded-xl border border-purple-500/30 bg-purple-500/5 p-5"><h4 className="font-bold text-purple-200">AI Explanation</h4><p className="mt-2 text-sm text-slate-300">{selectedScan.ai_explanation.summary}</p></div>}
+
+                <form onSubmit={askAboutScan} className="rounded-xl border border-slate-800 p-5"><h4 className="font-semibold">Ask about this scan</h4><p className="mt-1 text-xs text-slate-500">AI requests send scan observations to the configured OpenAI API.</p><div className="mt-3 flex flex-wrap gap-3"><input value={scanQuestion} onChange={(e) => setScanQuestion(e.target.value)} maxLength={1000} placeholder="What should I fix first?" className="min-w-64 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /><button disabled={explaining || !scanQuestion.trim()} className="rounded-lg border border-slate-700 px-4 py-2 text-sm disabled:opacity-50">Ask AI</button></div>{scanAnswer && <p className="mt-4 whitespace-pre-wrap text-sm text-slate-300">{scanAnswer}</p>}</form>
 
 
                 {(selectedScan.hosts || []).map((host, index) => (
